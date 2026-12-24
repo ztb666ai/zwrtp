@@ -1,26 +1,31 @@
 #!/bin/sh
-# ============ 1. 默认关闭所有 WiFi radio ============
-for r in $(uci -q show wireless 2>/dev/null | grep -oE '^wireless\.radio[0-9]+' | sort -u); do
-	uci -q set "$r.disabled=1"
-done
-uci -q commit wireless
+# ============ 1. LAN 改为 DHCP 客户端（有线 AP / 二级路由模式） ============
+# 不再固定 192.168.2.1，直接从上级路由 DHCP 获取地址
+uci -q delete network.lan.ipaddr
+uci -q delete network.lan.netmask
+uci -q set network.lan.proto='dhcp'
+uci -q set network.lan.sendclientid='auto'
+uci -q set network.lan.multipath='off'
+uci -q set network.lan.hostname="$(cat /proc/sys/kernel/hostname 2>/dev/null || echo 'ZWRT-AP')"
 
-# ============ 2. 默认 LAN IP = 192.168.2.1 ============
-uci -q set network.lan.ipaddr='192.168.2.1'
+# ============ 2. LAN 侧 IPv6 同样走上级 DHCPv6 ============
+while uci -q delete network.LanIPV6; do :; done
+uci set network.LanIPV6=interface
+uci set network.LanIPV6.proto='dhcpv6'
+uci set network.LanIPV6.device='br-lan'
+uci set network.LanIPV6.reqaddress='try'
+uci set network.LanIPV6.reqprefix='auto'
+uci set network.LanIPV6.norelease='1'
+uci set network.LanIPV6.sendclientid='auto'
+uci set network.LanIPV6.multipath='off'
+uci set network.LanIPV6.ip6ifaceid='eui64'
+
 uci -q commit network
 
-# ============ 3. 第一个 U 盘 /dev/sda1 自动挂载到 /opt ============
-if command -v block >/dev/null 2>&1; then
-    mkdir -p /opt          # 先保证挂载点存在，即使后面 uci 出错也不影响 /opt 可用
-    touch /etc/config/fstab
-    while uci -q delete fstab.optmount; do :; done
-    uci set fstab.optmount=mount
-    uci set fstab.optmount.device='/dev/sda1'
-    uci set fstab.optmount.target='/opt'
-    uci set fstab.optmount.fstype='auto'
-    uci set fstab.optmount.options='rw,noatime'
-    uci set fstab.optmount.enabled='1'
-    uci commit fstab
-fi
+# ============ 3. 关闭 LAN DHCP server（AP 模式下由上级路由分配） ============
+uci -q set dhcp.lan.ignore='1'
+uci -q set dhcp.lan.dhcpv6='disabled'
+uci -q set dhcp.lan.ra='disabled'   # 可选：连 RA/SLAAC 也交给上级
+uci -q commit dhcp
 
 exit 0
