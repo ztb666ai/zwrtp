@@ -1,14 +1,41 @@
 #!/bin/sh
-# ============ 1. LAN 改为 DHCP 客户端（有线 AP / 二级路由模式） ============
-# 不再固定 192.168.2.1，直接从上级路由 DHCP 获取地址
+# ================================================================
+# 固件首次启动默认配置脚本
+# 功能：
+#   1. 禁用 odhcpd、zte-pond 服务（编译时默认禁用）
+#   2. LAN 改为 DHCP 客户端（有线 AP / 二级路由模式）
+#   3. LAN 侧 IPv6 走上级 DHCPv6
+#   4. 关闭 LAN 侧 DHCP/DHCPv6/RA 服务端
+#   5. LAN 防火墙放行（AP 管理便利性）
+# ================================================================
+
+# ============ 0. 禁用无用服务（对应 LuCI 服务页"已禁用"状态） ============
+# odhcpd: DHCPv6/RA 服务端，AP 模式下无需提供此服务
+if [ -f /etc/init.d/odhcpd ]; then
+    /etc/init.d/odhcpd disable
+    /etc/init.d/odhcpd stop
+fi
+
+# zte-pond: 中兴私有服务（报文加速/引导），按需禁用
+if [ -f /etc/init.d/zte-pond ]; then
+    /etc/init.d/zte-pond disable
+    /etc/init.d/zte-pond stop
+fi
+
+# ============ 1. LAN 改为 DHCP 客户端（有线 AP 模式） ============
 uci -q delete network.lan.ipaddr
 uci -q delete network.lan.netmask
+uci -q delete network.lan.gateway
+uci -q delete network.lan.dns
+uci -q delete network.lan.dns_metric
 uci -q set network.lan.proto='dhcp'
+uci -q set network.lan.hostname='ZWRT-AP'
+# 以下为 ZWRT/中兴系固件私有选项，标准 OpenWrt 会静默忽略，无害
 uci -q set network.lan.sendclientid='auto'
 uci -q set network.lan.multipath='off'
-uci -q set network.lan.hostname="$(cat /proc/sys/kernel/hostname 2>/dev/null || echo 'ZWRT-AP')"
 
-# ============ 2. LAN 侧 IPv6 同样走上级 DHCPv6 ============
+# ============ 2. LAN 侧 IPv6 走上级 DHCPv6 ============
+# 清理可能存在的旧节（while 保证全部删净）
 while uci -q delete network.LanIPV6; do :; done
 uci set network.LanIPV6=interface
 uci set network.LanIPV6.proto='dhcpv6'
@@ -16,16 +43,20 @@ uci set network.LanIPV6.device='br-lan'
 uci set network.LanIPV6.reqaddress='try'
 uci set network.LanIPV6.reqprefix='auto'
 uci set network.LanIPV6.norelease='1'
-uci set network.LanIPV6.sendclientid='auto'
-uci set network.LanIPV6.multipath='off'
 uci set network.LanIPV6.ip6ifaceid='eui64'
 
 uci -q commit network
 
-# ============ 3. 关闭 LAN DHCP server（AP 模式下由上级路由分配） ============
+# ============ 3. 关闭 LAN DHCP/DHCPv6/RA 服务端 ============
+# 注意：odhcpd 服务已在第0节禁用，这里是双保险
 uci -q set dhcp.lan.ignore='1'
 uci -q set dhcp.lan.dhcpv6='disabled'
-uci -q set dhcp.lan.ra='disabled'   # 可选：连 RA/SLAAC 也交给上级
+uci -q set dhcp.lan.ra='disabled'
 uci -q commit dhcp
+
+# ============ 4. AP 模式：LAN zone 全放行（可选） ============
+uci -q set firewall.@zone[0].input='ACCEPT'
+uci -q set firewall.@zone[0].forward='ACCEPT'
+uci -q commit firewall
 
 exit 0
