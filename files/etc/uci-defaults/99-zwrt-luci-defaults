@@ -9,18 +9,13 @@
 #   5. LAN 防火墙放行（AP 管理便利性）
 # ================================================================
 
-# ============ 0. 禁用无用服务（对应 LuCI 服务页"已禁用"状态） ============
-# odhcpd: DHCPv6/RA 服务端，AP 模式下无需提供此服务
-if [ -f /etc/init.d/odhcpd ]; then
-    /etc/init.d/odhcpd disable
-    /etc/init.d/odhcpd stop
-fi
-
-# zte-pond: 中兴私有服务（报文加速/引导），按需禁用
-if [ -f /etc/init.d/zte-pond ]; then
-    /etc/init.d/zte-pond disable
-    /etc/init.d/zte-pond stop
-fi
+# ============ 0. 禁用无用服务（循环版） ============
+for SVC in odhcpd zte-pond zte-pon-mcast-iso zte-mcast; do
+    if [ -f /etc/init.d/$SVC ]; then
+        /etc/init.d/$SVC disable
+        /etc/init.d/$SVC stop
+    fi
+done
 
 # ============ 1. LAN 改为 DHCP 客户端（有线 AP 模式） ============
 uci -q delete network.lan.ipaddr
