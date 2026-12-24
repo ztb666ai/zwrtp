@@ -21,7 +21,7 @@ on:
       dev_star_sg350h:
         description: 'SG350H'
         type: boolean
-        default: false
+        default: true
       dev_zte_f7005mv3:
         description: 'F7005MV3'
         type: boolean
