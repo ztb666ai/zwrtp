@@ -104,11 +104,11 @@ on:
         required: false
         type: string
         default: ''
-      disable_packages:
-        description: '要禁用的包（空格分隔，例: luci-proto-wireguard kmod-wireguard wireguard-tools）'
-        required: false
-        type: string
-        default: 'luci-proto-wireguard luci-i18n-zte-sqm-zh-cn luci-app-zte-sqm'
+#      disable_packages:
+#        description: '要禁用的包（空格分隔，例: luci-proto-wireguard kmod-wireguard wireguard-tools）'
+#        required: false
+#        type: string
+#        default: 'luci-proto-wireguard luci-i18n-zte-sqm-zh-cn luci-app-zte-sqm'
   
 permissions:
   contents: write
@@ -211,7 +211,7 @@ jobs:
       DEVICE: ${{ matrix.device }}
       BUILD_DIR: /mnt/wrt
       TZ: Asia/Shanghai
-      DISABLE_PACKAGES: ${{ inputs.disable_packages || 'luci-proto-wireguard' }}
+  #    DISABLE_PACKAGES: ${{ inputs.disable_packages || 'luci-proto-wireguard' }}
       UPSTREAM_REPO: fxfall/ZWRT
       UPSTREAM_REF: ${{ inputs.upstream_ref || vars.UPSTREAM_REF || 'next' }}
       # ccache 加速：按内容校验编译器，避免每次 runner 重建工具链导致 mtime 变化使缓存失效
@@ -491,63 +491,6 @@ jobs:
           echo "=== 已选中包总数: $(grep -c '^CONFIG_PACKAGE_.*=y' .config) ==="
           exit $rc
 
-      - name: 禁用不需要的软件包
-        if: ${{ !inputs.check_only }}
-        run: |
-          set -euo pipefail
-          cd "$BUILD_DIR/repo"
-
-          disable_one() {
-            local sym="CONFIG_PACKAGE_$1"
-            sed -i -E "s/^${sym}=(y|m)\$/# ${sym} is not set/" .config
-            grep -qE "^# ${sym} is not set\$" .config || echo "# ${sym} is not set" >> .config
-          }
-
-          make defconfig >/dev/null   # 先完整展开一次
-
-          for round in 1 2 3 4 5; do
-            for name in $DISABLE_PACKAGES; do
-              disable_one "$name"
-            done
-
-            # 语言包特殊处理：i18n 包由 LUCI_LANG_zh_Hans select 出来
-            if echo "$DISABLE_PACKAGES" | grep -q 'luci-i18n-'; then
-              sed -i -E 's/^CONFIG_LUCI_LANG_zh_Hans=(y|m)$/# CONFIG_LUCI_LANG_zh_Hans is not set/' .config
-              grep -q '^# CONFIG_LUCI_LANG_zh_Hans is not set' .config \
-                || echo '# CONFIG_LUCI_LANG_zh_Hans is not set' >> .config
-              echo ' ✔ 已关闭 LuCI 中文语言开关 (LUCI_LANG_zh_Hans)'
-            fi
-
-            make defconfig >/dev/null
-
-            # 找出仍被 select 的包，连同上游一起禁掉
-            changed=0
-            for name in $DISABLE_PACKAGES; do
-              if grep -qE "^CONFIG_PACKAGE_${name}=(y|m)" .config; then
-                culprits=$(grep -E "select PACKAGE_${name}$" tmp/.config-package.in \
-                           | sed -E 's/.*select (PACKAGE_[A-Za-z0-9_-]+).*/\1/' | sort -u || true)
-                if [ -n "$culprits" ]; then
-                  echo "::warning::${name} 仍被 select，来源: $culprits，一并禁用"
-                  for c in $culprits; do disable_one "${c#PACKAGE_}"; done
-                  changed=1
-                fi
-              fi
-            done
-            [ "$changed" -eq 0 ] && break
-          done
-
-          rc=0
-          for name in $DISABLE_PACKAGES; do
-            if grep -qE "^CONFIG_PACKAGE_${name}=(y|m)" .config; then
-              echo "::error::${name} 禁用失败，select 来源："
-              grep -rn "select PACKAGE_${name}" tmp/.config-package.in | head -5 || true
-              rc=1
-            else
-              echo " ✔ ${name} 已禁用"
-            fi
-          done
-          exit $rc
-    
       - name: 写入版本号（含编译日期）
         if: ${{ !inputs.check_only }}
         run: |
