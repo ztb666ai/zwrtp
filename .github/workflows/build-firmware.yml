@@ -490,33 +490,64 @@ jobs:
           echo
           echo "=== 已选中包总数: $(grep -c '^CONFIG_PACKAGE_.*=y' .config) ==="
           exit $rc
-      
+
       - name: 禁用不需要的软件包
         if: ${{ !inputs.check_only }}
         run: |
           set -euo pipefail
           cd "$BUILD_DIR/repo"
-          echo ">>> 计划禁用: ${DISABLE_PACKAGES:-<无>}"
-          for name in $DISABLE_PACKAGES; do
-            [ -n "$name" ] || continue
-            sym="CONFIG_PACKAGE_${name}"
-            # 正确语法是 "# CONFIG_x is not set"，不是 "=n"
+
+          disable_one() {
+            local sym="CONFIG_PACKAGE_$1"
             sed -i -E "s/^${sym}=(y|m)\$/# ${sym} is not set/" .config
             grep -qE "^# ${sym} is not set\$" .config || echo "# ${sym} is not set" >> .config
-            echo " ✔ ${name}"
+          }
+
+          make defconfig >/dev/null   # 先完整展开一次
+
+          for round in 1 2 3 4 5; do
+            for name in $DISABLE_PACKAGES; do
+              disable_one "$name"
+            done
+
+            # 语言包特殊处理：i18n 包由 LUCI_LANG_zh_Hans select 出来
+            if echo "$DISABLE_PACKAGES" | grep -q 'luci-i18n-'; then
+              sed -i -E 's/^CONFIG_LUCI_LANG_zh_Hans=(y|m)$/# CONFIG_LUCI_LANG_zh_Hans is not set/' .config
+              grep -q '^# CONFIG_LUCI_LANG_zh_Hans is not set' .config \
+                || echo '# CONFIG_LUCI_LANG_zh_Hans is not set' >> .config
+              echo ' ✔ 已关闭 LuCI 中文语言开关 (LUCI_LANG_zh_Hans)'
+            fi
+
+            make defconfig >/dev/null
+
+            # 找出仍被 select 的包，连同上游一起禁掉
+            changed=0
+            for name in $DISABLE_PACKAGES; do
+              if grep -qE "^CONFIG_PACKAGE_${name}=(y|m)" .config; then
+                culprits=$(grep -E "select PACKAGE_${name}$" tmp/.config-package.in \
+                           | sed -E 's/.*select (PACKAGE_[A-Za-z0-9_-]+).*/\1/' | sort -u || true)
+                if [ -n "$culprits" ]; then
+                  echo "::warning::${name} 仍被 select，来源: $culprits，一并禁用"
+                  for c in $culprits; do disable_one "${c#PACKAGE_}"; done
+                  changed=1
+                fi
+              fi
+            done
+            [ "$changed" -eq 0 ] && break
           done
-          make defconfig
-          # defconfig 会把被其他已选包 select 的符号重新打开，必须复核
+
           rc=0
           for name in $DISABLE_PACKAGES; do
-            [ -n "$name" ] || continue
             if grep -qE "^CONFIG_PACKAGE_${name}=(y|m)" .config; then
-              echo "::error::${name} 禁用失败（可能被其他已选包 select 依赖）"
+              echo "::error::${name} 禁用失败，select 来源："
+              grep -rn "select PACKAGE_${name}" tmp/.config-package.in | head -5 || true
               rc=1
+            else
+              echo " ✔ ${name} 已禁用"
             fi
           done
           exit $rc
-     
+    
       - name: 写入版本号（含编译日期）
         if: ${{ !inputs.check_only }}
         run: |
