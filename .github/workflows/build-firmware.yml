@@ -21,7 +21,7 @@ on:
       dev_star_sg350h:
         description: 'SG350H'
         type: boolean
-        default: true
+        default: false
       dev_zte_f7005mv3:
         description: 'F7005MV3'
         type: boolean
@@ -104,7 +104,12 @@ on:
         required: false
         type: string
         default: ''
-
+      disable_packages:
+        description: '要禁用的包（空格分隔，例: luci-proto-wireguard kmod-wireguard wireguard-tools）'
+        required: false
+        type: string
+        default: 'luci-proto-wireguard'
+  
 permissions:
   contents: write
   actions: write
@@ -165,7 +170,7 @@ jobs:
           [ "$D16" = "true" ] && list="$list zte_f7615mv3"
           [ "$D17" = "true" ] && list="$list zte_f7615mv30"
 
-          # 回落只对定时触发生效：手动触发全不勾是「没想好」，不是「要默认2台」
+          # 回落只对定时触发生效：手动触发全不勾是「没想好」，不是「要默认四台」
           if [ -z "${list// /}" ]; then
             if [ "$EVENT" = "schedule" ]; then
               list="zte_f7005mv3"
@@ -206,6 +211,7 @@ jobs:
       DEVICE: ${{ matrix.device }}
       BUILD_DIR: /mnt/wrt
       TZ: Asia/Shanghai
+      DISABLE_PACKAGES: ${{ inputs.disable_packages || 'luci-proto-wireguard' }}
       UPSTREAM_REPO: fxfall/ZWRT
       UPSTREAM_REF: ${{ inputs.upstream_ref || vars.UPSTREAM_REF || 'next' }}
       # ccache 加速：按内容校验编译器，避免每次 runner 重建工具链导致 mtime 变化使缓存失效
@@ -404,192 +410,7 @@ jobs:
             fi
           done < packages.extra.conf
           echo "[OK] 外部插件已放入 package/（已按仓库复用 clone）"
-      
-      # ========== 5.55 dockerd: 去掉 legacy iptables 依赖 ==========
-      # 排在「追加外部插件」之后：此时 feeds 已安装，dockerd Makefile 存在
-      - name: Remove legacy iptables dependencies from dockerd
-        run: |
-          set -euo pipefail
-          cd "$BUILD_DIR/repo"
-          MAKEFILE="feeds/packages/utils/dockerd/Makefile"
-          if [ ! -f "$MAKEFILE" ]; then
-            echo "[i] 源码里没有 dockerd（feeds/packages/utils/dockerd 不存在），跳过 patch"
-            exit 0
-          fi
-          echo "========== DEPENDS (before) =========="
-          sed -n '/define Package\/dockerd$/,/^endef/p' "$MAKEFILE"
 
-          # 1) 整行删除（覆盖 +IPV6: 条件前缀、iptables 全部变体、续行反斜杠）
-          sed -i -E \
-            -e '/^[[:space:]]*\+(IPV6:)?(iptables|ip6tables|iptables-mod-[a-z0-9-]+|ip6tables-mod-[a-z0-9-]+|kmod-ipt-[a-z0-9-]+)[[:space:]]*\\?[[:space:]]*$/d' \
-            "$MAKEFILE"
-
-          # 2) 兜底：同一行混排多个依赖时逐个剔除
-          sed -i -E \
-            -e 's/\+(IPV6:)?(iptables|ip6tables|iptables-mod-[a-z0-9-]+|ip6tables-mod-[a-z0-9-]+|kmod-ipt-[a-z0-9-]+)([[:space:]]+|$)/ /g' \
-            "$MAKEFILE"
-
-          echo "========== DEPENDS (after) =========="
-          sed -n '/define Package\/dockerd$/,/^endef/p' "$MAKEFILE"
-
-          # 3) 双向校验：iptables 系依赖清零，必要依赖未被误删
-          if grep -Eq '\+(IPV6:)?(iptables|ip6tables|kmod-ipt-)' "$MAKEFILE"; then
-            echo "ERROR: iptables dependencies still present"; exit 1
-          fi
-          for dep in containerd kmod-veth tini uci-firewall kmod-nf-ipvs; do
-            grep -q "+${dep}" "$MAKEFILE" \
-              || { echo "ERROR: ${dep} was accidentally removed"; exit 1; }
-          done
-          echo "[OK] dockerd iptables dependencies removed."
-
-      # ========== 5.56 dockerd nftables-only 配置（files overlay）==========
-      - name: Generate dockerd nftables-only daemon config
-        run: |
-          set -euo pipefail
-          cd "$BUILD_DIR/repo"
-          mkdir -p files/etc/docker files/etc/uci-defaults
-
-          # dockerd >=29 支持 firewall-backend=nftables；<29 只走 iptables:false + fw4 NAT
-          if grep -Eq '^PKG_VERSION:=(2[9-9]|[3-9][0-9])\.' \
-            feeds/packages/utils/dockerd/Makefile; then
-            cat > files/etc/docker/daemon.json <<'EOF'
-          {
-            "iptables": false,
-            "ip6tables": false,
-            "firewall-backend": "nftables",
-            "data-root": "/opt/docker",
-            "log-driver": "local",
-            "log-opts": { "max-size": "10m", "max-file": "3", "compress": "true" },
-            "registry-mirrors": [
-              "https://docker.1ms.run",
-              "https://docker.xuanyuan.me",
-              "https://docker.m.daocloud.io",
-              "https://docker.1panel.live",
-              "https://dockerproxy.net"
-            ]
-          }
-          EOF
-          else
-            cat > files/etc/docker/daemon.json <<'EOF'
-          {
-            "iptables": false,
-            "ip6tables": false,
-            "data-root": "/opt/docker",
-            "log-driver": "local",
-            "log-opts": { "max-size": "10m", "max-file": "3", "compress": "true" },
-            "registry-mirrors": [
-              "https://docker.1ms.run",
-              "https://docker.xuanyuan.me",
-              "https://docker.m.daocloud.io",
-              "https://docker.1panel.live",
-              "https://dockerproxy.net"
-            ]
-          }
-          EOF
-          fi
-          cat files/etc/docker/daemon.json
-
-          # dockerd.init 的 process_config 读到 alt_config_file 后软链过去，
-          # 跳过 UCI 配置生成与 iptables_add_blocking_rule
-          cat > files/etc/uci-defaults/99-dockerd-nftables <<'EOF'
-          #!/bin/sh
-          [ -f /etc/config/dockerd ] || touch /etc/config/dockerd
-          uci -q get dockerd.globals >/dev/null || uci -q set dockerd.globals=globals
-          uci -q set dockerd.globals.alt_config_file='/etc/docker/daemon.json'
-          uci -q set dockerd.globals.iptables='0'
-          uci -q set dockerd.globals.ip6tables='0'
-          uci -q commit dockerd
-
-          # iptables=false 时 dockerd 不做 NAT，由 fw4 的 docker zone 负责
-          if ! uci -q get firewall.docker >/dev/null; then
-            uci -q add firewall zone >/dev/null
-            uci -q rename firewall.@zone[-1]='docker'
-            uci -q set firewall.docker.name='docker'
-            uci -q set firewall.docker.input='ACCEPT'
-            uci -q set firewall.docker.output='ACCEPT'
-            uci -q set firewall.docker.forward='ACCEPT'
-            uci -q set firewall.docker.masq='1'
-            uci -q add_list firewall.docker.network='docker'
-            uci -q commit firewall
-          fi
-          exit 0
-          EOF
-          chmod +x files/etc/uci-defaults/99-dockerd-nftables
-          echo "[OK] daemon.json + uci-defaults generated."
-
-      # ========== 5.57 /dev/sda1 常驻挂载到 /opt（docker data-root）==========
-      # U 盘(/dev/sda1) 统一挂到 /opt，docker 默认写 /opt/docker
-      - name: Generate mount overlay (sda1 -> /opt)
-        run: |
-          set -euo pipefail
-          cd "$BUILD_DIR/repo"
-          mkdir -p files/etc/uci-defaults
-
-          # 1) 压制源码预置的同名挂载项 + 声明 sda1 -> /opt（开机由 fstab 挂载）
-          cat > files/etc/uci-defaults/98-fix-fstab <<'EOF'
-          #!/bin/sh
-          touch /etc/config/fstab
-          # 删除源码/旧配置里 device 指向 sda1 的挂载节，避免重复定义
-          for s in $(uci -q show fstab 2>/dev/null | sed -n 's/^fstab\.\([^.]*\)\.device=.*/\1/p'); do
-            case "$(uci -q get fstab.$s.device)" in
-              *sda1*) uci -q delete fstab.$s ;;
-            esac
-          done
-          uci -q get fstab.optmount >/dev/null || {
-            uci -q set fstab.optmount=mount
-            uci -q set fstab.optmount.target='/opt'
-            uci -q set fstab.optmount.device='/dev/sda1'
-            uci -q set fstab.optmount.fstype='auto'
-            uci -q set fstab.optmount.options='rw,noatime'
-            uci -q set fstab.optmount.enabled='1'
-          }
-          uci -q commit fstab
-          exit 0
-          EOF
-          chmod +x files/etc/uci-defaults/98-fix-fstab
-
-          # 2) 首次开机兜底：等 sda1 就绪后确保挂载到 /opt（幂等）
-          cat > files/etc/uci-defaults/99-mount-opt <<'EOF'
-          #!/bin/sh
-          mkdir -p /opt
-          (
-            n=0
-            while [ "$n" -lt 10 ] && [ ! -b /dev/sda1 ]; do
-              sleep 1; n=$((n+1))
-            done
-            if ! grep -qs " /opt " /proc/mounts && [ -b /dev/sda1 ]; then
-              mount -o rw,noatime /dev/sda1 /opt 2>/dev/null \
-                && logger -t mount-opt "mounted /dev/sda1 -> /opt"
-            fi
-          ) &
-          exit 0
-          EOF
-          chmod +x files/etc/uci-defaults/99-mount-opt
-          echo "[OK] mount overlay generated."
-          ls -l files/etc/uci-defaults/98-fix-fstab files/etc/uci-defaults/99-mount-opt
-
-      # ========== 5.58 dockerd 启动前等待 /opt（sda1）挂载完成 ==========
-      - name: Make dockerd wait for /opt mount
-        run: |
-          set -euo pipefail
-          cd "$BUILD_DIR/repo"
-          INIT="feeds/packages/utils/dockerd/files/dockerd.init"
-          if [ ! -f "$INIT" ]; then
-            echo "[i] 没有 dockerd.init，跳过"
-            exit 0
-          fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("feeds/packages/utils/dockerd/files/dockerd.init")
-          s = p.read_text()
-          wait = """start_service() { \t# wait for /opt (sda1) to be mounted, max 15s \tlocal n=0 \twhile [ "$n" -lt 15 ]; do \t\tgrep -qs " /opt " /proc/mounts && break \t\t[ -b /dev/sda1 ] || break \t\tsleep 1 \t\tn=$((n+1)) \tdone """
-          if "wait for /opt" not in s:
-              assert "start_service() {" in s, "anchor not found, upstream changed!"
-              s = s.replace("start_service() {", wait, 1)
-              p.write_text(s)
-          PY
-          grep -n "wait for /opt" "$INIT"
-          
       - name: 写入基础配置并锁定机型
         run: |
           set -euo pipefail
@@ -669,7 +490,33 @@ jobs:
           echo
           echo "=== 已选中包总数: $(grep -c '^CONFIG_PACKAGE_.*=y' .config) ==="
           exit $rc
-
+      
+      - name: 禁用不需要的软件包
+        if: ${{ !inputs.check_only }}
+        run: |
+          set -euo pipefail
+          cd "$BUILD_DIR/repo"
+          echo ">>> 计划禁用: ${DISABLE_PACKAGES:-<无>}"
+          for name in $DISABLE_PACKAGES; do
+            [ -n "$name" ] || continue
+            sym="CONFIG_PACKAGE_${name}"
+            # 正确语法是 "# CONFIG_x is not set"，不是 "=n"
+            sed -i -E "s/^${sym}=(y|m)\$/# ${sym} is not set/" .config
+            grep -qE "^# ${sym} is not set\$" .config || echo "# ${sym} is not set" >> .config
+            echo " ✔ ${name}"
+          done
+          make defconfig
+          # defconfig 会把被其他已选包 select 的符号重新打开，必须复核
+          rc=0
+          for name in $DISABLE_PACKAGES; do
+            [ -n "$name" ] || continue
+            if grep -qE "^CONFIG_PACKAGE_${name}=(y|m)" .config; then
+              echo "::error::${name} 禁用失败（可能被其他已选包 select 依赖）"
+              rc=1
+            fi
+          done
+          exit $rc
+     
       - name: 写入版本号（含编译日期）
         if: ${{ !inputs.check_only }}
         run: |
