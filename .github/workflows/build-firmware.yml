@@ -416,7 +416,8 @@ jobs:
           set -euo pipefail
           cd "$BUILD_DIR/repo"
           # change the default theme
-          sed -i 's/+luci-theme-bootstrap/+luci-theme-design/g; s/default Bootstrap theme/Design theme/g' feeds/luci/collections/luci-light/Makefile
+          sed -i 's/+luci-theme-bootstrap/+luci-theme-argon/g; s/default Bootstrap theme/Argon theme/g' feeds/luci/collections/luci-light/Makefile
+          #sed -i 's/+luci-theme-bootstrap/+luci-theme-design/g; s/default Bootstrap theme/Design theme/g' feeds/luci/collections/luci-light/Makefile
           # CONFIG_CCACHE 依赖 CONFIG_DEVEL，两行必须同时写入，否则 make defconfig 会静默清掉 CCACHE
           cat > .config <<EOF
           CONFIG_TARGET_zte=y
