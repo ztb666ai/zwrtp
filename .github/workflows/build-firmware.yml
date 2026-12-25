@@ -108,7 +108,7 @@ on:
         description: '要禁用的包（空格分隔，例: luci-proto-wireguard kmod-wireguard wireguard-tools）'
         required: false
         type: string
-        default: 'luci-proto-wireguard'
+        default: 'luci-proto-wireguard wireguard-tools luci-i18n-zte-sqm-zh-cn luci-app-zte-sqm'
   
 permissions:
   contents: write
