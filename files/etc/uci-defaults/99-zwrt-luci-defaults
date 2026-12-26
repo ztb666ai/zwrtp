@@ -10,7 +10,7 @@
 # ================================================================
 
 # ============ 0. 禁用无用服务（循环版） ============
-for SVC in odhcpd zte-pond zte-pon-mcast-iso zte-mcast; do
+for SVC in odhcpd lumen zte-pond zte-pon-mcast-iso zte-mcast; do
     if [ -f /etc/init.d/$SVC ]; then
         /etc/init.d/$SVC disable
         /etc/init.d/$SVC stop
