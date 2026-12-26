@@ -634,7 +634,7 @@ jobs:
           PORT="80"
           if [ -f files/etc/uci-defaults/99-zwrt-luci-defaults ]; then
           	LAN_IP=$(grep -oP "network\.lan\.ipaddr='?\K[0-9.]+" \
-          		files/etc/uci-defaults/99-zwrt-luci-defaults | head -1)
+              files/etc/uci-defaults/99-zwrt-luci-defaults 2>/dev/null | head -n1 || true)
           fi
           [ -n "$LAN_IP" ] || LAN_IP="192.168.1.1"
           if [ -f files/etc/config/uhttpd ]; then
