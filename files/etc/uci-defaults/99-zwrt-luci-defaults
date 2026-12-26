@@ -7,9 +7,10 @@
 #   3. LAN 侧 IPv6 走上级 DHCPv6
 #   4. 关闭 LAN 侧 DHCP/DHCPv6/RA 服务端
 #   5. LAN 防火墙放行（AP 管理便利性）
+#   6. 自动挂载/dev/sda1到/opt 
 # ================================================================
 
-# ============ 0. 禁用无用服务（循环版） ============
+# ============ 1. 禁用无用服务（循环版） ============
 for SVC in odhcpd lumen zte-pond zte-pon-mcast-iso zte-mcast; do
     if [ -f /etc/init.d/$SVC ]; then
         /etc/init.d/$SVC disable
@@ -17,7 +18,7 @@ for SVC in odhcpd lumen zte-pond zte-pon-mcast-iso zte-mcast; do
     fi
 done
 
-# ============ 1. LAN 改为 DHCP 客户端（有线 AP 模式） ============
+# ============ 2. LAN 改为 DHCP 客户端（有线 AP 模式） ============
 uci -q delete network.lan.ipaddr
 uci -q delete network.lan.netmask
 uci -q delete network.lan.gateway
@@ -29,7 +30,7 @@ uci -q set network.lan.hostname='ZWRT-AP'
 uci -q set network.lan.sendclientid='auto'
 uci -q set network.lan.multipath='off'
 
-# ============ 2. LAN 侧 IPv6 走上级 DHCPv6 ============
+# ============ 3. LAN 侧 IPv6 走上级 DHCPv6 ============
 # 清理可能存在的旧节（while 保证全部删净）
 while uci -q delete network.LanIPV6; do :; done
 uci set network.LanIPV6=interface
@@ -42,16 +43,29 @@ uci set network.LanIPV6.ip6ifaceid='eui64'
 
 uci -q commit network
 
-# ============ 3. 关闭 LAN DHCP/DHCPv6/RA 服务端 ============
+# ============ 4. 关闭 LAN DHCP/DHCPv6/RA 服务端 ============
 # 注意：odhcpd 服务已在第0节禁用，这里是双保险
 uci -q set dhcp.lan.ignore='1'
 uci -q set dhcp.lan.dhcpv6='disabled'
 uci -q set dhcp.lan.ra='disabled'
 uci -q commit dhcp
 
-# ============ 4. AP 模式：LAN zone 全放行（可选） ============
+# ============ 5. AP 模式：LAN zone 全放行（可选） ============
 uci -q set firewall.@zone[0].input='ACCEPT'
 uci -q set firewall.@zone[0].forward='ACCEPT'
 uci -q commit firewall
 
+# ============ 6. 自动挂载/dev/sda1到/opt ============
+if command -v block >/dev/null 2>&1; then
+    mkdir -p /opt          # 先保证挂载点存在，即使后面 uci 出错也不影响 /opt 可用
+    touch /etc/config/fstab
+    while uci -q delete fstab.optmount; do :; done
+    uci set fstab.optmount=mount
+    uci set fstab.optmount.device='/dev/sda1'
+    uci set fstab.optmount.target='/opt'
+    uci set fstab.optmount.fstype='auto'
+    uci set fstab.optmount.options='rw,noatime'
+    uci set fstab.optmount.enabled='1'
+    uci commit fstab
+fi
 exit 0
