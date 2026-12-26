@@ -1,6 +1,6 @@
 # ZWRT-Build
 
-基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **ZX279133 / **ZX279132 光猫自动编译仓库**。
+基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **ZX279133 / **ZX279132 光猫编译仓库**。
 
 这里不含任何上游源码，只放「怎么编」和「编哪些插件」。构建时实时拉取上游，打上本仓库的配置，产出可直接刷机的 ImmortalWrt 固件。
 
@@ -8,186 +8,12 @@
 
 ## 这是什么
 
-一个纯配置的构建仓库：
+一个给特定机型（暂时 F7005MV3）旁路由的构建仓库：
 
-- 源码永远是上游最新（或你指定的某个 ref），不持有副本，不存在 fork 同步冲突
-- 插件清单、外部包来源、构建参数全部在这里版本化管理
-- 构建产物发布在本仓库的 Releases，按机型分 tag，自动保留最近 1 次
+- ip地址为自动获得DHCP包含IPV6
+- docker插件
+- 需要ext4格式化u盘来跑docker的数据 挂载在/opt
 
-## 这不是什么
-
-- 不是 ZWRT 的分支，不接受上游代码的 PR，上游的 issue 请提到 [fxfall/ZWRT](https://github.com/fxfall/ZWRT/issues)
-- 不提供定制编译服务，不保证任何机型/插件组合可用
-- 不包含原厂固件备份，刷机前请自行备份
-
----
-
-## 仓库结构
-
-```
-ZWRT-Build/
-├── .github/workflows/build-firmware.yml   # 唯一的构建流程
-├── plugins.conf                            # 插件清单（会被拷进源码树）
-├── packages.extra.conf                     # 上游没有、需要从 GitHub 拉源码的包
-├── feeds.extra.conf                        # 可选：额外 feed
-├── files/                                  # 可选：覆盖到固件根目录的文件
-└── README.md
-```
-
-| 文件 | 作用 | 不写会怎样 |
-|---|---|---|
-| `build-firmware.yml` | 定义编译、打包、发布、清理全流程 | 无法构建 |
-| `plugins.conf` | 一行一个包名，`-` 前缀表示强制关闭 | 只编机型默认包 |
-| `packages.extra.conf` | `包名 仓库地址 包目录`，从外部仓库拉源码 | 外部插件不可用 |
-| `feeds.extra.conf` | 追加 `src-git` feed | 只用上游四个默认 feed |
-| `files/` | 直接覆盖到固件根目录（如 `files/etc/config/network`） | 使用上游默认配置 |
-
-同一目录还可以放 `plugins-<机型>.conf`，只对指定机型生效，优先级高于 `plugins.conf`。
-
----
-
-## 工作方式
-
-```
-触发（定时 / 手动）
-   │
-   ├─ 准备 /mnt 编译盘、安装编译依赖（check_only 跳过安装依赖）
-   ├─ 检出本仓库到 cfg/          ← 拿 plugins.conf 等配置
-   ├─ 克隆 fxfall/ZWRT 到 /mnt   ← 拿源码，checkout 到 upstream_ref，记录 commit
-   ├─ 拷入 cfg 里的配置清单
-   ├─ 恢复 dl + ccache 共享缓存（check_only 跳过）
-   ├─ feeds update && install
-   ├─ 追加外部插件（同一仓库只 clone 一次）
-   ├─ 应用插件清单 → make defconfig（每个包逐个校验，缺一个就报错退出）
-   ├─ 写入版本号（含编译时间戳）
-   ├─ make download && make -j$(nproc)（启用 ccache，失败自动回落 make -j1 V=s）
-   ├─ 按运行编号轮换一个机型任务保存 dl + ccache 共享缓存
-   ├─ 收集产物 → 上传 artifact → 创建 Release
-   └─ 清理：每个机型只保留最近 3 次，共享缓存只保留最近 1 份
-```
-
-关键点：**插件名写错不会白等一小时**。「应用插件清单」这一步会对每个包做 `grep` 校验，名字不存在或依赖不满足时立刻 `::error::` 并退出。`check_only` 模式会跳过编译依赖安装和 `dl + ccache` 共享缓存恢复，只保留上游 clone、feeds 与外部插件准备，通常 2~5 分钟就能出结果——仍远好过等一小时编译完才失败。
-
----
-
-## 支持的机型
-
-上游 `target/linux/zte/image/` 目前定义了 **17 个机型**，**全部 17 台都已接入工作流**（都是勾选项），默认勾选前3台（SG350H / F7005MV3 / G7615），一次构建全出这3台；其余按需点开。
-
-| 默认 | input | Profile | 机型 | 产物 |
-|:---:|---|---|---|---|
-| ✅ | `dev_star_sg350h` | `star_sg350h` | STAR SG350H<br>*兼容 SG351 / SG350 v1.1* | sysupgrade + itb |
-| ✅ | `dev_zte_f7005mv3` | `zte_f7005mv3` | ZTE ZXHN F7005MV3 | sysupgrade + itb |
-| ✅ | `dev_zte_g7615` | `zte_g7615` | ZTE ZXHN G7615<br>*上游已恢复 PCIe/Wi-Fi 与 sysupgrade，测试/PON口还没完善* | sysupgrade + itb |
-| | `dev_zte_f7005tv3` | `zte_f7005tv3` | ZTE ZXHN F7005TV3<br>*中国电信 10G-EPON 无 Wi-Fi，2026-12-09 新增* | sysupgrade + itb |
-| | `dev_zte_g7615av5` | `zte_g7615av5` | ZTE ZXHN G7615AV5<br>*已实机测试验收（LAN/5GHz/2.5G/Combo PON）* | sysupgrade + itb |
-| | `dev_cmdc_hx5-9salite` | `cmdc_hx5-9salite` | CMDC HX5-9saLite<br>*OEM F627 V6.0* | sysupgrade + itb |
-| | `dev_skyworth_sk-d840n` | `skyworth_sk-d840n` | Skyworth SK-D840N<br>*中国移动无 Wi-Fi ONU* | sysupgrade + itb |
-| | `dev_skyworth_sk-d849n-cu` | `skyworth_sk-d849n-cu` | Skyworth SK-D849N CU<br>*测试，未实机验证* | sysupgrade + itb |
-| | `dev_zte_f7015uv3b` | `zte_f7015uv3b` | ZTE ZXHN F7015UV3b<br>*测试，未实机验证* | sysupgrade + itb |
-| | `dev_zte_f7015tv3` | `zte_f7015tv3` | ZTE ZXHN F7015TV3<br>*2026-12-05 新增* | sysupgrade + itb |
-| | `dev_zte_f7615uv3b` | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b<br>*2026-12-05 新增，测试 / 实机验证中* | sysupgrade + itb |
-| | `dev_zte_f7615mv3` | `zte_f7615mv3` | ZTE ZXHN F7615MV3<br>*Stage-1，仅内存引导，未实机验证* | **仅 itb** |
-| | `dev_zte_f7615mv30` | `zte_f7615mv30` | ZTE ZXHN F7615MV30<br>*已实机验证刷机/Wi-Fi/USB，O5 待带纤实测* | sysupgrade + itb |
-| | `dev_zte_g7615v2` | `zte_g7615v2` | ZTE ZXHN G7615V2<br>*测试，未实机验证* | sysupgrade + itb |
-| | `dev_zte_g7715v5` | `zte_g7715v5` | ZTE ZXHN G7715V5<br>*持久化 NAND/PON/USB 已实机验证，Wi-Fi 7 QCN9224 待修复* | sysupgrade + itb |
-| | `dev_zte_zxslc-sr1010` | `zte_zxslc-sr1010` | ZTE ZXSLC SR1010 | sysupgrade + itb |
-| | `dev_zte_zxslc-sr1010-max` | `zte_zxslc-sr1010-max` | ZTE ZXSLC SR1010 Max | sysupgrade + itb |
-
-定时构建编 `star_sg350h` + `zte_f7005mv3` + `zte_g7615`，3台并行、一次出齐；面板前3台就是这3台。
-
-### 接入一个新机型
-
-上游加了新机型时，在 `build-firmware.yml` 里改三处，缺一处就会“勾了不生效”：
-
-1. `workflow_dispatch.inputs` 下加一个布尔项，例如 `dev_zte_xxx`
-2. `prepare` 步骤的 `env:` 里加 `D18: ${{ inputs.dev_zte_xxx }}`（当前 D1~D17 已被占用）
-3. `prepare` 的 `run:` 里加 `[ "$D18" = "true" ] && list="$list zte_xxx"`
-
-`list` 里写的是 **Target Profile 名**，必须与 `target/linux/zte/image/**/*.mk` 中 `define Device/<名字>` 完全一致。写错不会静默出错，「写入基础配置」那步会用 `grep` 校验并在 2 分钟内报 `机型未生效`。
-
-## 怎么触发
-
-**手动**
-
-Actions → 左侧 `Build Firmware` → `Run workflow`，按需勾选：
-
-| 参数 | 默认 | 说明 |
-|---|:---:|---|
-| `dev_*` | 前四台 | 要编哪些机型，可多选，并行上限 4 |
-| `release` | ✅ | 编完创建 Release；定时触发总是创建 |
-| `check_only` | ⬜ | 只验证配置不编译，约 2~5 分钟，用来验证包名 |
-| `upstream_ref` | 留空 | 上游的 ref，可填分支 / 标签 / commit；留空时用 `vars.UPSTREAM_REF` 或 `next` |
-
-只想验证配置时勾 `check_only` 即可，编译、上传 artifact 和 Release 都会自动跳过（不需要再手动关 `release`）。
-
-一个机型都不勾会直接 `::error::` 退出，不会偷偷回落到默认四台（回落只对定时触发生效）。
-
-
-## 固定上游版本
-
-不填 `upstream_ref` 时，定时触发会优先读取仓库变量 `UPSTREAM_REF`（Settings → Secrets and variables → Actions → Variables），变量未设置则跟随 `next`，上游推什么就编什么。手动触发可在 `upstream_ref` 输入框直接覆盖。想复现某次成功的构建，或者上游推了半成品想回退：
-
-```yaml
-upstream_ref: '9c7a7060'          # 某个 commit（示例）
-upstream_ref: 'next'              # 跟随最新
-```
-
-这比 fork + Sync 更直接：不需要合并，不需要解决冲突，只改一个输入或仓库变量。每次 Release 的发布说明都会记录本次实际构建的上游短 commit 与 ref。
-
----
-
-## 产物
-
-**命名**
-
-```
-immortalwrt-<版本号>-<时间戳>-zte-zx279133-star_sg350h-squashfs-sysupgrade.bin
-immortalwrt-<版本号>-<时间戳>-zte-zx279133-star_sg350h-initramfs.itb
-```
-
-`时间戳` 为北京时间 `yymmdd-HHMM`（如 `261205-2130`），同一次构建的版本号会同时写进文件名和 `/etc/openwrt_release`，刷完后在 LuCI 概览页可以对照。
-
-**两种镜像**
-
-| 文件 | 用途 |
-|---|---|
-| `*-squashfs-sysupgrade.bin` | 系统内升级（LuCI「备份/刷写固件」或 `sysupgrade`） |
-| `*-initramfs.itb` | U-Boot / 原厂工具首次刷入、救砖 |
-
-**保留策略**
-
-- Actions artifact：30 天
-- Release：每个机型自动保留最近 1 次
-- Actions 缓存：所有机型共享一份 `dl + ccache` 缓存，只保留最近 1 份；旧版按机型拆分的 `dl-*` / `ccache-*` 缓存会被自动清理
-
----
-
-## 刷机
-
-1. 核对机型，确认文件名里的 `DEVICE` 与你的设备一致
-2. 备份原厂固件和当前配置（`sysupgrade -b`）
-3. `squashfs-sysupgrade.bin` 用于系统内升级；`initramfs.itb` 用于 U-Boot 救砖
-4. 刷入后首次登录**立刻修改密码**
-
-默认管理地址 `192.168.1.1`，用户 `root`，密码按上游默认（空）。刷机有风险，务必保留原厂固件备份。
-
-## 编入的内容
-
-插件清单以 `plugins.conf` 为准，当前实际启用的内容包括：
-
-- **ZTE 光猫（机型默认）**：`luci-app-zte-pon`、`luci-app-zte-sqm`、`npu-qos`、`sqm-npu-policy`（NPU 硬件整形，Smart SQM v4，含 USB WAN 自动选择与热插拔）、`zte-pon-tools`、`zte-core`
-- **ZTE 专用功能**：`luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd`（IPTV）、`luci-app-zte-mesh`（EasyMesh 管理，配合上游 `zte-meshd`）
-- **代理 / 网关**：`luci-app-prism`（轻量透明代理与 NPU TUN 控制器）、`luci-app-lumen`（纯 C 轻量网关）、EasyTier（`easytier` + `luci-app-easytier`，来自额外 feed）
-- **端口映射**：`natmap` + `luci-app-natmap`（全锥型 NAT 下的 TCP/UDP 端口映射，来自上游 packages/luci feed）
-- **工具**：`luci-app-ttyd`（Web 终端）
-- **主题**：Maofan（`luci-theme-maofan` + `luci-app-maofan` + `maofan-data` + `maofan-stun`，默认主题）、Vantage（`luci-theme-vantage` + `luci-app-vantage`）、Carbon（`luci-theme-carbon`，毛玻璃风格，仅编入可选，保持 Maofan 为默认主题）
-- **默认主题保护**：Carbon 自带脚本首次启动会把自身设为默认主题，本仓库用 `files/etc/uci-defaults/30_luci-theme-carbon` 同名覆盖为只注册主题，不修改 `luci.main.mediaurlbase`
-- **中文界面**：`CONFIG_LUCI_LANG_zh_Hans=y`，已启用包的中文翻译自动编入；`files/etc/config/luci` 中 `lang` 为 `auto`，按浏览器语言自动选择
-
-完整清单在每次 Release 的 `packages-<机型>.txt` 附件里，可逐项核对。`plugins.conf` 中仍保留 ZeroTier、Lucky、Argon、FlowProxy、LXC、Docker、fwupdate、dae 等注释项，需要时取消注释并在 `packages.extra.conf` / `feeds.extra.conf` 补齐来源即可。
-
----
 
 ## 致谢
 
