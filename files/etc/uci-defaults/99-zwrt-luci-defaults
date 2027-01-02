@@ -18,6 +18,13 @@ for SVC in odhcpd lumen zte-pond zte-pon-mcast-iso zte-mcast; do
     fi
 done
 
+# AP 只做接入点：关闭 PON 光模块总开关与开机自动加载校准表
+# pon.main.enabled='0' 也会让 preinit 门控 85_zte_pon_optical_gate 以 disable_tx=1 加载驱动
+uci -q set pon.main.enabled='0'
+uci -q set pon.main.auto_calibrate='0'
+uci -q commit pon
+
+
 # ============ 2. LAN 改为 DHCP 客户端（有线 AP 模式） ============
 uci -q delete network.lan.ipaddr
 uci -q delete network.lan.netmask
